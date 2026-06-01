@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "lifecycle": "pre-release",
+  "tiers": [
+    {
+      "id": "framework",
+      "level": 0,
+      "description": "Tier 0 framework.",
+      "paths": ["packages/lib/**"]
+    },
+    {
+      "id": "projects",
+      "level": 3,
+      "description": "Tier 3 application.",
+      "paths": ["packages/app/**"]
+    }
+  ],
+  "rules": [
+    {
+      "id": "no-upward-imports",
+      "enforce": "always",
+      "severity": "error",
+      "scope": "all",
+      "description": "No upward imports."
+    },
+    {
+      "id": "requires-src-index",
+      "enforce": "always",
+      "severity": "error",
+      "scope": "all",
+      "description": "Each package needs src/index.ts."
+    },
+    {
+      "id": "requires-structure-doc",
+      "enforce": "on-release",
+      "severity": "warning",
+      "scope": "all",
+      "description": "Each package needs STRUCTURE.md."
+    }
+  ],
+  "structureDoc": { "fileName": "STRUCTURE.md", "maxDepth": 3 }
+}

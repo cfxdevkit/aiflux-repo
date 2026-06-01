@@ -40,12 +40,26 @@
     "perAction": {
       "commit": { "maxInput": 6000, "maxOutput": 512 },
       "review": { "maxInput": 12000, "maxOutput": 1024 },
-      "pr-intake": { "maxInput": 16000, "maxOutput": 2048 }
+      "pr-intake": { "maxInput": 16000, "maxOutput": 2048 },
+      "enrich-structure": { "maxInput": 8000, "maxOutput": 1536 },
+      "arch-narrate": { "maxInput": 8000, "maxOutput": 1024 }
     }
   },
 
   "actions": {
     "validate-structure": { "tier": null },
+    "arch-check": { "tier": null },
+    "enrich-structure": {
+      "tier": "t1",
+      "escalate": [{ "when": "local_unavailable", "tier": "cloud" }]
+    },
+    "arch-narrate": {
+      "tier": "t1",
+      "escalate": [
+        { "when": "oracle_risk > 0.7", "tier": "t2" },
+        { "when": "local_unavailable", "tier": "cloud" }
+      ]
+    },
     "commit": { "tier": "t1" },
     "review": {
       "tier": "t2",

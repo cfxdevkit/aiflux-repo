@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "lifecycle": "pre-release",
+  "crossCutting": {
+    "id": "cross-cutting",
+    "level": -1,
+    "description": "Cross-cutting build/config packages. Dev-only; must never be runtime-imported.",
+    "paths": ["repos/cfx-meta/packages/**", "repos/cfx-config/packages/**", "packages/config/**"]
+  },
+  "tiers": [
+    {
+      "id": "framework",
+      "level": 0,
+      "description": "Tier 0 reusable framework. Must not runtime-import any higher tier.",
+      "paths": [
+        "repos/cfx-core/packages/**",
+        "repos/cfx-keys/packages/**",
+        "repos/cfx-ui/packages/**",
+        "packages/**",
+        "src/**"
+      ]
+    },
+    {
+      "id": "platform",
+      "level": 1,
+      "description": "Tier 1 developer platform. May import framework; not domains/projects.",
+      "paths": ["repos/cfx-tools/packages/**", "repos/cfx-tools/infra/**"]
+    },
+    {
+      "id": "domains",
+      "level": 2,
+      "description": "Tier 2 reusable domains. May import framework/platform; not projects.",
+      "paths": ["repos/cfx-domain/packages/**"]
+    },
+    {
+      "id": "projects",
+      "level": 3,
+      "description": "Tier 3 applications. May import any lower tier. Never published.",
+      "paths": ["projects/**"]
+    }
+  ],
+  "rules": [
+    {
+      "id": "no-upward-imports",
+      "enforce": "always",
+      "severity": "error",
+      "scope": "all",
+      "description": "A package must not runtime-import a higher-numbered tier. Allowed: projects -> domains -> platform -> framework."
+    },
+    {
+      "id": "cross-cutting-dev-only",
+      "enforce": "always",
+      "severity": "error",
+      "scope": "all",
+      "description": "Cross-cutting packages may only appear as devDependencies."
+    },
+    {
+      "id": "requires-src-index",
+      "enforce": "always",
+      "severity": "error",
+      "scope": "all",
+      "description": "Each package must expose src/index.ts as its public entry."
+    },
+    {
+      "id": "requires-structure-doc",
+      "enforce": "on-release",
+      "severity": "warning",
+      "scope": "all",
+      "description": "Each package must ship an up-to-date STRUCTURE.md (deterministic skeleton, optionally enriched)."
+    },
+    {
+      "id": "file-size-hard-limit",
+      "enforce": "always",
+      "severity": "error",
+      "scope": "all",
+      "description": "Source files must not exceed the configured hard line limit.",
+      "limit": 600
+    },
+    {
+      "id": "no-ts-nocheck",
+      "enforce": "always",
+      "severity": "error",
+      "scope": "all",
+      "description": "Source files must not contain @ts-nocheck."
+    }
+  ],
+  "structureDoc": {
+    "fileName": "STRUCTURE.md",
+    "maxDepth": 3
+  }
+}

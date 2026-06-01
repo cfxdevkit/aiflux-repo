@@ -1,0 +1,11 @@
+{
+  "name": "@fix/app",
+  "version": "0.0.0",
+  "private": true,
+  "dependencies": {
+    "@fix/lib": "workspace:*"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

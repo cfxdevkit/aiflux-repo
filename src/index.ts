@@ -23,6 +23,31 @@ export { matchAny, matchGlob } from "./core/glob.js";
 export { isProtectedBranch, isToolAllowed, touchesSecurityPath } from "./core/policy.js";
 export { type PackageFact, type RepoFacts, scanRepoFacts } from "./core/repo-facts.js";
 export {
+  type ArchRule,
+  ArchRules,
+  type ArchRulesDoc,
+  loadArchRules,
+  type TierDef,
+  type TierResolution,
+} from "./core/arch-rules.js";
+export {
+  type ArchFinding,
+  type ArchReport,
+  runArchCheck,
+} from "./core/arch-check.js";
+export {
+  computeTreeHash,
+  detectDrift,
+  type DriftResult,
+  embedMetadata,
+  needsEnrichment,
+  readEmbeddedHash,
+  readStatus,
+  renderStructureSkeleton,
+  type SkeletonInput,
+  type StructureStatus,
+} from "./core/skeleton.js";
+export {
   loadSpecRequirements,
   parseSpecMarkdown,
   type SpecRequirement,
@@ -49,3 +74,33 @@ export { draftCommit, type CommitResult } from "./capabilities/commit.js";
 export { intakePr, type PrIntakeResult } from "./capabilities/pr-intake.js";
 export { reviewChanges, type ReviewResult } from "./capabilities/review.js";
 export { validateStructure } from "./capabilities/validate-structure.js";
+export { type ArchCheckInput, type ArchCheckOutput, checkArch } from "./capabilities/arch.js";
+export {
+  enrichStructureDoc,
+  type EnrichResult,
+  scaffoldStructureDoc,
+  type ScaffoldResult,
+  validateStructureDoc,
+  type ValidateDocResult,
+} from "./capabilities/structure-doc.js";
+// Templates (local-AI enrich/validate contract)
+export {
+  buildEnrichPrompt,
+  buildValidatePrompt,
+  type LlmValidation,
+  parseValidation,
+} from "./templates/structure.js";
+// Workflow
+export {
+  applyChange,
+  type ApplyChangeResult,
+  archiveChange,
+  type ArchiveChangeResult,
+  type ChangeInput,
+  type ChangeOptions,
+  type ChangeTask,
+  createChangePr,
+  dropChange,
+  newChange,
+  type NewChangeResult,
+} from "./workflow/change.js";
