@@ -57,6 +57,7 @@ pnpm aiflux -- --provider mock pr triage --title "Add feature X"
 
 | Command | Description | Uses a model? |
 | --- | --- | --- |
+| `aiflux status` | Clear working-tree summary (staged / unstaged / untracked) | No (deterministic) |
 | `aiflux validate structure` | Check repo structure vs. specs; emits violations, docs/test gaps, risk score | No (deterministic) |
 | `aiflux arch check` | Enforce architecture tier/import rules from `aiflux.arch.json`; optional narration | No core; optional narration |
 | `aiflux structure scaffold` | Generate a deterministic `STRUCTURE.md` skeleton (tree + exports + content hash) | No (deterministic) |
@@ -67,7 +68,7 @@ pnpm aiflux -- --provider mock pr triage --title "Add feature X"
 | `aiflux change pr` | Open a PR from the change branch (gated, dry-run by default) | No (deterministic) |
 | `aiflux change archive` | Move a completed change into `openspec/changes/archive/` | No (deterministic) |
 | `aiflux change drop` | Discard a change worktree + branch (no effect on main) | No (deterministic) |
-| `aiflux commit` | Draft a Conventional Commit message for staged changes | Yes (tier T1) |
+| `aiflux commit` | Show status, draft a Conventional Commit message, optionally create the commit | Yes (tier T1) |
 | `aiflux review` | Review a diff; escalates on security paths / large diffs / high risk | Yes (T2→T3/cloud) |
 | `aiflux pr triage` | Classify a PR and draft a short plan | Yes (T2→cloud) |
 | `aiflux models` | List models reported by a provider | discovery only |
@@ -149,6 +150,34 @@ pnpm aiflux -- change drop --name add-rate-limiter --force
 `change new` refuses to scaffold directly on a protected branch unless a worktree is used, and
 `change pr` is gated through the same tool-deny policy as every other action.
 
+## Understanding status and committing
+
+`aiflux` is explicit about what git sees, so a draft never hides the real state of the tree:
+
+```bash
+# Just inspect the working tree
+pnpm aiflux -- status --repo .
+
+# Draft a message for STAGED changes (does not commit)
+pnpm aiflux -- commit --repo .
+
+# Stage everything first, then draft
+pnpm aiflux -- commit --repo . --all
+
+# Stage everything and actually create the commit
+pnpm aiflux -- commit --repo . --all --commit
+```
+
+Behavior that makes it usable:
+
+- **Status first.** Every `commit` run prints the staged / not-staged / untracked breakdown before
+  doing anything, so you always see what will (and won't) be included.
+- **No empty hallucinations.** If nothing is staged, `commit` stops with a clear message and a
+  non-zero exit code instead of asking the model to invent a message from an empty diff.
+- **Dry-run by default.** Without `--commit`, it prints the proposed message and the exact
+  `git commit -m '…'` command — nothing is written. Add `--commit` to create the commit, `--all` to
+  stage first.
+
 ## How routing works
 
 `aiflux.config.json` maps each **action** to a base **tier**, plus ordered **escalation gates**:
@@ -213,6 +242,12 @@ pnpm format      # biome format --write
 
 The deterministic core and router are covered by unit tests; capabilities are tested end-to-end
 against the offline mock provider, so the full suite runs without any network or inference server.
+
+## Continuous integration
+
+GitHub Actions (`.github/workflows/ci.yml`) runs on every push and pull request: it installs with a
+frozen lockfile, then runs **typecheck → lint → test → build** and an offline CLI smoke test. All steps
+are deterministic and require no inference server or network access.
 
 ## License
 

@@ -53,12 +53,16 @@ export class OpenAICompatProvider implements Provider {
   }
 
   async complete(req: CompletionRequest): Promise<CompletionResult> {
+    // Local reasoning models consume output tokens while "thinking"; a tiny budget
+    // leaves no room for the actual answer. Honor a provider-level floor so the
+    // model can always finish.
+    const maxTokens = Math.max(req.maxOutputTokens, this.cfg.minOutputTokens ?? 0);
     const res = await fetch(this.url(this.cfg.chatPath ?? "/v1/chat/completions"), {
       method: "POST",
       headers: this.headers(),
       body: JSON.stringify({
         model: req.model,
-        max_tokens: req.maxOutputTokens,
+        max_tokens: maxTokens,
         messages: [
           { role: "system", content: req.system },
           ...req.messages.map((m) => ({ role: m.role, content: m.content })),
@@ -70,11 +74,23 @@ export class OpenAICompatProvider implements Provider {
       throw new ProviderError(`completion failed: ${await res.text()}`, this.id, res.status);
     }
     const body = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
+      choices?: Array<{
+        message?: { content?: string | null; reasoning_content?: string; reasoning?: string };
+        text?: string;
+      }>;
       usage?: { prompt_tokens?: number; completion_tokens?: number };
     };
+    const choice = body.choices?.[0];
+    // Some local servers (and "thinking" models) leave `content` empty and put the
+    // answer in `reasoning_content`/`reasoning`, or use the legacy `text` field.
+    const text =
+      choice?.message?.content?.trim() ||
+      choice?.message?.reasoning_content?.trim() ||
+      choice?.message?.reasoning?.trim() ||
+      choice?.text?.trim() ||
+      "";
     return {
-      text: body.choices?.[0]?.message?.content ?? "",
+      text,
       model: req.model,
       provider: this.id,
       inputTokens: body.usage?.prompt_tokens,

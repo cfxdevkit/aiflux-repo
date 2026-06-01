@@ -3,7 +3,16 @@ import { readFile, writeFile } from "node:fs/promises";
 import { Command } from "commander";
 import { checkArch } from "../capabilities/arch.js";
 import { draftCommit } from "../capabilities/commit.js";
-import { gitCurrentBranch, gitNumstat, gitUnifiedDiff, isGitRepo } from "../capabilities/git.js";
+import {
+  type GitStatus,
+  gitCommit,
+  gitCurrentBranch,
+  gitNumstat,
+  gitStageAll,
+  gitStatus,
+  gitUnifiedDiff,
+  isGitRepo,
+} from "../capabilities/git.js";
 import { intakePr } from "../capabilities/pr-intake.js";
 import { reviewChanges } from "../capabilities/review.js";
 import {
@@ -82,21 +91,91 @@ program
 
 program
   .command("commit")
-  .description("draft a commit message for staged changes")
+  .description("draft a commit message for staged changes (optionally create the commit)")
   .option("--repo <dir>", "repository root", ".")
+  .option("--all", "stage all changes first (git add -A)")
+  .option("--commit", "actually create the commit (default: dry-run, just prints the message)")
   .option("--diff-file <path>", "read unified diff from a file (offline mode)")
   .option("--numstat-file <path>", "read numstat from a file (offline mode)")
-  .action(async (cmdOpts: { repo: string; diffFile?: string; numstatFile?: string }) => {
-    const common = program.opts<CommonOpts>();
-    const { loaded, registry, localAvailable } = await setup(common);
-    const { numstat, unifiedDiff, branch } = await collectDiff(cmdOpts, "staged");
-    const result = await draftCommit(
-      { numstat, unifiedDiff, branch, localAvailable },
-      loaded.config,
-      registry,
-    );
-    process.stdout.write(`${result.message}\n`);
-    process.stderr.write(meta("commit", result));
+  .action(
+    async (cmdOpts: {
+      repo: string;
+      all?: boolean;
+      commit?: boolean;
+      diffFile?: string;
+      numstatFile?: string;
+    }) => {
+      const common = program.opts<CommonOpts>();
+      const { loaded, registry, localAvailable } = await setup(common);
+
+      // Offline file mode: pure draft from supplied diffs, no git interaction.
+      if (cmdOpts.diffFile || cmdOpts.numstatFile) {
+        const { numstat, unifiedDiff, branch } = await collectDiff(cmdOpts, "staged");
+        const result = await draftCommit(
+          { numstat, unifiedDiff, branch, localAvailable },
+          loaded.config,
+          registry,
+        );
+        process.stdout.write(`${result.message}\n`);
+        process.stderr.write(meta("commit", result));
+        return;
+      }
+
+      const cwd = cmdOpts.repo;
+      if (!(await isGitRepo(cwd))) fail(`not a git repo: ${cwd} (use --diff-file/--numstat-file)`);
+      if (cmdOpts.all) await gitStageAll(cwd);
+
+      const status = await gitStatus(cwd);
+      printStatus(status);
+
+      if (status.staged.length === 0) {
+        process.stderr.write(
+          status.clean
+            ? "\nNothing to commit — working tree is clean.\n"
+            : "\nNothing staged. Stage changes with `git add <path>` or rerun with `--all`, then commit.\n",
+        );
+        process.exitCode = 1;
+        return;
+      }
+
+      const numstat = await gitNumstat({ cwd, staged: true });
+      const unifiedDiff = await gitUnifiedDiff({ cwd, staged: true });
+      const branch = status.branch || (await gitCurrentBranch(cwd).catch(() => undefined));
+      const result = await draftCommit(
+        { numstat, unifiedDiff, branch, localAvailable },
+        loaded.config,
+        registry,
+      );
+
+      process.stdout.write(`\nProposed commit message:\n  ${result.message}\n`);
+      process.stderr.write(meta("commit", result));
+
+      if (cmdOpts.commit) {
+        if (result.message.trim().length === 0) fail("refusing to commit an empty message");
+        const out = await gitCommit(cwd, result.message);
+        process.stdout.write(`\n✓ Committed on ${branch ?? "HEAD"}.\n${out.trim()}\n`);
+      } else {
+        process.stdout.write(
+          `\nDry-run — no commit created. Re-run with --commit, or:\n  git commit -m ${shellQuote(result.message)}\n`,
+        );
+      }
+    },
+  );
+
+program
+  .command("status")
+  .description("show a clear summary of the working tree (staged / unstaged / untracked)")
+  .option("--repo <dir>", "repository root", ".")
+  .option("--json", "emit JSON")
+  .action(async (cmdOpts: { repo: string; json?: boolean }) => {
+    const cwd = cmdOpts.repo;
+    if (!(await isGitRepo(cwd))) fail(`not a git repo: ${cwd}`);
+    const status = await gitStatus(cwd);
+    if (cmdOpts.json) {
+      process.stdout.write(`${JSON.stringify(status, null, 2)}\n`);
+      return;
+    }
+    printStatus(status);
   });
 
 program
@@ -432,6 +511,26 @@ function meta(
 ): string {
   const esc = r.escalatedBy.length ? ` escalated_by=${r.escalatedBy.join(",")}` : "";
   return `[aiflux] ${action} tier=${r.tier ?? "none"} provider=${r.provider} model=${r.model}${esc}\n`;
+}
+
+function printStatus(s: GitStatus): void {
+  process.stdout.write(`On branch ${s.branch || "(unknown)"}\n`);
+  if (s.clean) {
+    process.stdout.write("Working tree clean. ✓\n");
+    return;
+  }
+  const section = (label: string, files: string[]): void => {
+    if (files.length === 0) return;
+    process.stdout.write(`\n${label} (${files.length}):\n`);
+    for (const f of files) process.stdout.write(`  ${f}\n`);
+  };
+  section("Staged", s.staged);
+  section("Not staged", s.unstaged);
+  section("Untracked", s.untracked);
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
 function printReport(report: import("../core/structure-oracle.js").StructureReport): void {

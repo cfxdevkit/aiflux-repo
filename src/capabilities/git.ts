@@ -35,6 +35,54 @@ export async function isGitRepo(cwd: string): Promise<boolean> {
   }
 }
 
+export interface GitStatus {
+  branch: string;
+  staged: string[];
+  unstaged: string[];
+  untracked: string[];
+  clean: boolean;
+}
+
+/** Parse `git status --porcelain --branch` into a clear, structured summary. */
+export async function gitStatus(cwd: string): Promise<GitStatus> {
+  const out = await run("git", ["status", "--porcelain", "--branch"], cwd);
+  let branch = "";
+  const staged: string[] = [];
+  const unstaged: string[] = [];
+  const untracked: string[] = [];
+  for (const line of out.split("\n")) {
+    if (line.length === 0) continue;
+    if (line.startsWith("## ")) {
+      branch = (line.slice(3).split("...")[0] ?? "").split(" ")[0] ?? "";
+      continue;
+    }
+    const x = line[0] ?? " ";
+    const y = line[1] ?? " ";
+    let path = line.slice(3);
+    if (x === "?" && y === "?") {
+      untracked.push(path);
+      continue;
+    }
+    // Renames are reported as "old -> new"; track the new path.
+    const arrow = path.indexOf(" -> ");
+    if (arrow !== -1) path = path.slice(arrow + 4);
+    if (x !== " " && x !== "?") staged.push(path);
+    if (y !== " " && y !== "?") unstaged.push(path);
+  }
+  const clean = staged.length === 0 && unstaged.length === 0 && untracked.length === 0;
+  return { branch, staged, unstaged, untracked, clean };
+}
+
+/** Stage every change in the working tree (`git add -A`). */
+export async function gitStageAll(cwd: string): Promise<void> {
+  await run("git", ["add", "-A"], cwd);
+}
+
+/** Create a commit with the given message; returns git's stdout. */
+export async function gitCommit(cwd: string, message: string): Promise<string> {
+  return run("git", ["commit", "-m", message], cwd);
+}
+
 function run(cmd: string, args: string[], cwd: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { cwd });

@@ -34,6 +34,11 @@ export async function draftCommit(
   registry: ProviderRegistry,
 ): Promise<CommitResult> {
   const diff = parseNumstat(input.numstat);
+  if (diff.files.length === 0) {
+    throw new Error(
+      "no changes to summarize — nothing is staged. Stage files with `git add` (or pass --all).",
+    );
+  }
   const changedPaths = input.unifiedDiff
     ? changedPathsFromUnified(input.unifiedDiff)
     : diff.files.map((f) => f.path);
@@ -57,8 +62,15 @@ export async function draftCommit(
     messages: [{ role: "user", content: `Write a commit message for:\n\n${context}` }],
   });
 
+  const message = sanitizeCommitMessage(result.text);
+  if (!message) {
+    throw new Error(
+      `${decision.provider} (${decision.model}) returned an empty commit message — nothing was committed. Retry, choose another tier/provider, or use --provider mock to test offline.`,
+    );
+  }
+
   return {
-    message: result.text.trim().split("\n")[0] ?? result.text.trim(),
+    message,
     tier: decision.tier,
     provider: decision.provider,
     model: decision.model,
@@ -66,4 +78,23 @@ export async function draftCommit(
     inputTokens: result.inputTokens,
     outputTokens: result.outputTokens,
   };
+}
+
+/**
+ * Reduce a raw model response to a single clean Conventional Commit subject line.
+ * Tolerates chain-of-thought blocks, markdown fences, and wrapping quotes that
+ * local models sometimes add. Returns "" when nothing usable remains.
+ */
+export function sanitizeCommitMessage(raw: string): string {
+  const stripped = raw
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/<reasoning>[\s\S]*?<\/reasoning>/gi, "")
+    .replace(/```[a-zA-Z]*\n?/g, "")
+    .replace(/```/g, "");
+  const subject =
+    stripped
+      .split("\n")
+      .map((line) => line.trim())
+      .find((line) => line.length > 0) ?? "";
+  return subject.replace(/^["'`]+|["'`]+$/g, "").trim();
 }

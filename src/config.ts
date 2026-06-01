@@ -10,6 +10,13 @@ export interface ProviderConfig {
   apiVersion?: string;
   /** Name of the environment variable holding the bearer token / api key. */
   authEnv?: string;
+  /**
+   * Minimum `max_tokens` to request from this provider. Local reasoning models
+   * spend output tokens on hidden thinking before emitting an answer, so a tiny
+   * per-action budget starves them into an empty response. This floor guarantees
+   * room; it does not affect the compact, deterministic *input* context.
+   */
+  minOutputTokens?: number;
   default?: boolean;
 }
 

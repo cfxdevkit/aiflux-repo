@@ -10,6 +10,7 @@
       "baseUrl": "http://host.containers.internal:13305/",
       "discoveryPath": "/api/v1/models",
       "chatPath": "/api/v1/chat/completions",
+      "minOutputTokens": 4096,
       "default": true
     },
     "claude": {

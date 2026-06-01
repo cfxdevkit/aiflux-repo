@@ -70,7 +70,17 @@ export {
   ProviderError,
 } from "./providers/types.js";
 // Capabilities
-export { draftCommit, type CommitResult } from "./capabilities/commit.js";
+export { draftCommit, sanitizeCommitMessage, type CommitResult } from "./capabilities/commit.js";
+export {
+  type GitStatus,
+  gitCommit,
+  gitCurrentBranch,
+  gitNumstat,
+  gitStageAll,
+  gitStatus,
+  gitUnifiedDiff,
+  isGitRepo,
+} from "./capabilities/git.js";
 export { intakePr, type PrIntakeResult } from "./capabilities/pr-intake.js";
 export { reviewChanges, type ReviewResult } from "./capabilities/review.js";
 export { validateStructure } from "./capabilities/validate-structure.js";
