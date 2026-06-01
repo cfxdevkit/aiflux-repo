@@ -71,6 +71,7 @@ pnpm aiflux -- --provider mock pr triage --title "Add feature X"
 | `aiflux commit` | Show status, draft a Conventional Commit message, optionally create the commit | Yes (tier T1) |
 | `aiflux review` | Review a diff; escalates on security paths / large diffs / high risk | Yes (T2→T3/cloud) |
 | `aiflux pr triage` | Classify a PR and draft a short plan | Yes (T2→cloud) |
+| `aiflux chat` | Launches the pi agent harness exposing the full structured workflow as tools and slash-commands | Yes (tier T1→cloud) |
 | `aiflux models` | List models reported by a provider | discovery only |
 
 Global flags: `--config <path>` (default `aiflux.config.json`), `--provider <id>` (e.g. `mock`).
@@ -178,7 +179,51 @@ Behavior that makes it usable:
   `git commit -m '…'` command — nothing is written. Add `--commit` to create the commit, `--all` to
   stage first.
 
+## Interactive agent (chat)
+
+`aiflux chat` launches the [pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) agent
+harness (a full TUI: sessions, model switching, streaming, tool rendering) wired to aiflux. It is a
+**complete harness over the structured workflow**: every deterministic capability is exposed to the
+agent both as an LLM-callable **tool** and as a direct **slash-command**. The model can narrate and
+call tools, but **the tools themselves run real, deterministic capabilities** — the model never
+decides structure.
+
+aiflux registers its tiers as native pi providers derived from `aiflux.config.json`: the local
+OpenAI-compatible endpoint (`openai-completions`) and the cloud Anthropic endpoint
+(`anthropic-messages`). The harness boots on the local `t1` model.
+
+```bash
+# Interactive TUI (local model; switch models in-session with Ctrl+P / "/model")
+pnpm aiflux -- chat --repo .
+
+# Boot a specific model (supports provider/id and `:thinking` shorthand)
+pnpm aiflux -- chat --model lemonade/Qwen3-Coder-Next-GGUF
+
+# Single-shot / embeddable ("print mode") — send one prompt and exit
+pnpm aiflux -- chat --print "summarize how routing works"
+
+# Machine-readable single-shot
+pnpm aiflux -- chat --print "hi" --json
+```
+
+The agent can call these tools (or you can invoke the matching slash-command directly inside the
+harness):
+
+| Tool | Slash-command | Runs |
+| --- | --- | --- |
+| `aiflux_status` | `/status` | working-tree summary (staged / unstaged / untracked) |
+| `aiflux_validate_structure` | `/validate` | structure vs. specs (violations, gaps, risk) |
+| `aiflux_arch_check` | `/arch` | architecture tier / import-rule check |
+| `aiflux_draft_commit` | `/commit` | draft a Conventional Commit for staged changes (dry-run) |
+| `aiflux_review` | `/review` | review staged changes |
+
+All five capabilities are deterministic: `/status`, `/validate` and `/arch` make zero model calls;
+`/commit` and `/review` route through the configured tier (local `t1`, escalating to `cloud` when the
+local inference server is unavailable) — so the agent stays offline-first and only reaches the cloud
+when it has to.
+
 ## How routing works
+
 
 `aiflux.config.json` maps each **action** to a base **tier**, plus ordered **escalation gates**:
 

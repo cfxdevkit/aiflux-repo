@@ -72,6 +72,27 @@ export {
 // Capabilities
 export { draftCommit, sanitizeCommitMessage, type CommitResult } from "./capabilities/commit.js";
 export {
+  AgentSession,
+  type AgentSessionOptions,
+  CHAT_SYSTEM,
+  type ChatReply,
+} from "./capabilities/chat.js";
+export {
+  type AifluxExtensionDeps,
+  createAifluxExtension,
+  formatArch,
+  formatCommit,
+  formatReview,
+  formatStatus,
+  formatStructure,
+} from "./agent/pi-extension.js";
+export {
+  deriveOpenAiBaseUrl,
+  type PiProviderPlan,
+  type PlannedPiProvider,
+  planPiProviders,
+} from "./agent/pi-providers.js";
+export {
   type GitStatus,
   gitCommit,
   gitCurrentBranch,

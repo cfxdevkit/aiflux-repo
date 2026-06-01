@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 import { readFile, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import { Command } from "commander";
+import { createAifluxExtension } from "../agent/pi-extension.js";
+import { planPiProviders } from "../agent/pi-providers.js";
 import { checkArch } from "../capabilities/arch.js";
 import { draftCommit } from "../capabilities/commit.js";
 import {
@@ -179,6 +182,44 @@ program
   });
 
 program
+  .command("chat")
+  .description("launch the pi agent harness exposing the full structured workflow")
+  .option("--repo <dir>", "repository root the harness operates on", ".")
+  .option("--model <pattern>", "override the boot model (supports provider/id)")
+  .option("--print <prompt>", "single-shot: send one prompt, print the reply, and exit")
+  .option("--json", "with --print, emit JSON")
+  .action(async (cmdOpts: { repo: string; model?: string; print?: string; json?: boolean }) => {
+    const common = program.opts<CommonOpts>();
+    const { loaded, registry, localAvailable } = await setup(common);
+
+    // The model never decides structure: capabilities are exposed to pi as
+    // deterministic tools and slash commands; the harness only narrates.
+    const repo = resolve(cmdOpts.repo);
+    const factory = createAifluxExtension({ loaded, registry, repo, localAvailable });
+
+    const plan = planPiProviders(loaded.config);
+    const bootModel =
+      cmdOpts.model ??
+      (plan.defaultProvider && plan.defaultModelId
+        ? `${plan.defaultProvider}/${plan.defaultModelId}`
+        : plan.defaultModelId);
+
+    const piArgs: string[] = [];
+    if (bootModel) piArgs.push("--model", bootModel);
+    if (cmdOpts.print !== undefined) {
+      piArgs.push("--print");
+      if (cmdOpts.json) piArgs.push("--mode", "json");
+      piArgs.push(cmdOpts.print);
+    }
+
+    // pi reads the working tree (file tools, AGENTS.md) from cwd.
+    if (repo !== process.cwd()) process.chdir(repo);
+
+    const { main } = await import("@earendil-works/pi-coding-agent");
+    await main(piArgs, { extensionFactories: [factory] });
+  });
+
+program
   .command("review")
   .description("review changes against a base ref")
   .option("--repo <dir>", "repository root", ".")
@@ -257,14 +298,7 @@ arch
       if (cmdOpts.json) {
         process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
       } else {
-        const { report } = out;
-        process.stdout.write(
-          `Arch: ${report.status} · lifecycle=${report.lifecycle} · ` +
-            `${report.packageCount} packages · ${report.findings.length} findings · risk=${report.riskScore.toFixed(2)}\n`,
-        );
-        for (const f of report.findings) {
-          process.stdout.write(`  [${f.severity}] ${f.rule} @ ${f.path}: ${f.issue}\n`);
-        }
+        printArch(out.report);
         if (out.narrative) process.stdout.write(`\n${out.narrative}\n`);
       }
       if (out.report.status === "error") process.exitCode = 1;
@@ -531,6 +565,16 @@ function printStatus(s: GitStatus): void {
 
 function shellQuote(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
+function printArch(report: import("../core/arch-check.js").ArchReport): void {
+  process.stdout.write(
+    `Arch: ${report.status} · lifecycle=${report.lifecycle} · ${report.packageCount} packages · ` +
+      `${report.findings.length} findings · risk=${report.riskScore.toFixed(2)}\n`,
+  );
+  for (const f of report.findings) {
+    process.stdout.write(`  [${f.severity}] ${f.rule} @ ${f.path}: ${f.issue}\n`);
+  }
 }
 
 function printReport(report: import("../core/structure-oracle.js").StructureReport): void {

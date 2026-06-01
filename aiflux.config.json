@@ -43,7 +43,8 @@
       "review": { "maxInput": 12000, "maxOutput": 1024 },
       "pr-intake": { "maxInput": 16000, "maxOutput": 2048 },
       "enrich-structure": { "maxInput": 8000, "maxOutput": 1536 },
-      "arch-narrate": { "maxInput": 8000, "maxOutput": 1024 }
+      "arch-narrate": { "maxInput": 8000, "maxOutput": 1024 },
+      "chat": { "maxInput": 16000, "maxOutput": 2048 }
     }
   },
 
@@ -62,6 +63,10 @@
       ]
     },
     "commit": { "tier": "t1" },
+    "chat": {
+      "tier": "t1",
+      "escalate": [{ "when": "local_unavailable", "tier": "cloud" }]
+    },
     "review": {
       "tier": "t2",
       "escalate": [
