@@ -1,0 +1,11 @@
+{
+  "name": "@sample/core",
+  "version": "0.0.0",
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run"
+  },
+  "exports": {
+    ".": "./dist/index.js"
+  }
+}
