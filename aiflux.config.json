@@ -96,5 +96,14 @@
     "specsDir": "openspec/specs",
     "packageGlobs": ["packages/*/package.json", "repos/*/package.json"],
     "ignore": ["**/node_modules/**", "**/dist/**"]
+  },
+
+  "memory": {
+    "enabled": false,
+    "agentId": "aiflux",
+    "provider": "lemonade",
+    "embedModel": "nomic-embed-text",
+    "infer": false,
+    "vectorStore": { "provider": "memory", "collectionName": "aiflux", "dimension": 768 }
   }
 }

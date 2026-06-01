@@ -81,11 +81,23 @@ export {
   type AifluxExtensionDeps,
   createAifluxExtension,
   formatArch,
+  formatChangeStatus,
   formatCommit,
+  formatNewChange,
+  formatRecall,
   formatReview,
   formatStatus,
   formatStructure,
+  formatTriage,
 } from "./agent/pi-extension.js";
+export { createMemoryStore } from "./memory/store.js";
+export {
+  type MemoryRecord,
+  type MemoryStore,
+  type RecallOptions,
+  type RememberOptions,
+  nullMemoryStore,
+} from "./memory/types.js";
 export {
   deriveOpenAiBaseUrl,
   type PiProviderPlan,
@@ -103,6 +115,17 @@ export {
   isGitRepo,
 } from "./capabilities/git.js";
 export { intakePr, type PrIntakeResult } from "./capabilities/pr-intake.js";
+export {
+  classifyPr,
+  formatPrDigest,
+  formatPrQueue,
+  listOpenPrs,
+  type PrCategory,
+  type PrClassification,
+  type PrRisk,
+  type PrSource,
+  type PullRequestSummary,
+} from "./capabilities/pr-ingest.js";
 export { reviewChanges, type ReviewResult } from "./capabilities/review.js";
 export { validateStructure } from "./capabilities/validate-structure.js";
 export { type ArchCheckInput, type ArchCheckOutput, checkArch } from "./capabilities/arch.js";

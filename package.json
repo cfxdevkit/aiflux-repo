@@ -24,11 +24,13 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "smoke": "pnpm lint && pnpm typecheck && pnpm test && pnpm build && node bin/aiflux.mjs --help",
     "demo": "tsx src/cli/cli.ts validate structure --repo test/fixtures/sample-repo --specs test/fixtures/specs"
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "^0.78.0",
     "commander": "^12.1.0",
+    "mem0ai": "^3.0.5",
     "typebox": "^1.1.38"
   },
   "devDependencies": {

@@ -1,0 +1,28 @@
+{
+  "name": "AIflux",
+  "build": { "dockerfile": "Dockerfile" },
+  "features": {
+    "ghcr.io/devcontainers/features/github-cli:1": {}
+  },
+  // Install once on create; run `pnpm smoke` for the full deterministic check.
+  "postCreateCommand": "pnpm install --frozen-lockfile",
+  "containerEnv": {
+    // Where AIflux keeps worktrees, queues and (next) the mem0 store.
+    "AIFLUX_HOME": "${containerWorkspaceFolder}/.aiflux"
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": ["biomejs.biome", "vitest.explorer"],
+      "settings": {
+        "editor.defaultFormatter": "biomejs.biome",
+        "editor.formatOnSave": true
+      }
+    }
+  },
+  // --- Optional mem0 vector store (Qdrant) -------------------------------
+  // Qdrant is a *server*, so it cannot run embedded in-process; it needs its
+  // own container. To enable it, switch this devcontainer to docker-compose
+  // (see the README answer) and uncomment the forwarded port below.
+  // "forwardPorts": [6333],
+  "remoteUser": "node"
+}

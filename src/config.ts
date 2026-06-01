@@ -58,6 +58,29 @@ export interface StructureConfig {
   ignore: string[];
 }
 
+export interface MemoryVectorStoreConfig {
+  /** `memory` = in-process (hermetic, non-persistent); `qdrant` = sidecar. */
+  provider: "memory" | "qdrant";
+  collectionName?: string;
+  /** Qdrant REST endpoint, used only when provider is `qdrant`. */
+  qdrantUrl?: string;
+  /** Embedding dimension; must match the embed model. */
+  dimension?: number;
+}
+
+export interface MemoryConfig {
+  enabled: boolean;
+  /** Logical scope key for stored memories (defaults to "aiflux"). */
+  agentId?: string;
+  /** Which configured openai-compat provider serves embeddings/extraction. */
+  provider?: string;
+  embedModel?: string;
+  llmModel?: string;
+  /** When true, mem0 distils facts via the LLM; otherwise stores raw text. */
+  infer?: boolean;
+  vectorStore: MemoryVectorStoreConfig;
+}
+
 export interface AifluxConfig {
   version: number;
   providers: Record<string, ProviderConfig>;
@@ -67,6 +90,7 @@ export interface AifluxConfig {
   gates: GatesConfig;
   tools: ToolsConfig;
   structure: StructureConfig;
+  memory?: MemoryConfig;
 }
 
 /** Resolved config plus the directory it was loaded from (for relative paths). */
@@ -96,6 +120,7 @@ export async function loadConfig(configPath: string): Promise<LoadedConfig> {
     gates: { ...DEFAULTS.gates, ...parsed.gates },
     tools: { ...DEFAULTS.tools, ...parsed.tools },
     structure: { ...DEFAULTS.structure, ...parsed.structure },
+    memory: parsed.memory ?? { enabled: false, vectorStore: { provider: "memory" } },
   };
   return { config, configPath: abs, rootDir: dirname(abs) };
 }

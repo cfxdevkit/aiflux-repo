@@ -119,12 +119,32 @@ describe("createAifluxExtension", () => {
     expect(rec.providers.sort()).toEqual(["claude", "lemonade"]);
     expect(rec.tools.map((t) => t.name).sort()).toEqual([
       "aiflux_arch_check",
+      "aiflux_change_archive",
+      "aiflux_change_drop",
+      "aiflux_change_new",
+      "aiflux_change_pr",
+      "aiflux_change_status",
       "aiflux_draft_commit",
+      "aiflux_pr_queue",
+      "aiflux_pr_triage",
       "aiflux_review",
       "aiflux_status",
       "aiflux_validate_structure",
     ]);
-    expect(rec.commands.sort()).toEqual(["arch", "commit", "review", "status", "validate"]);
+    expect(rec.commands.sort()).toEqual([
+      "arch",
+      "change-archive",
+      "change-drop",
+      "change-new",
+      "change-pr",
+      "change-status",
+      "commit",
+      "pr-queue",
+      "review",
+      "status",
+      "triage",
+      "validate",
+    ]);
   });
 
   it("runs a capability tool deterministically (no model)", async () => {

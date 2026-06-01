@@ -16,6 +16,12 @@ import {
   gitUnifiedDiff,
   isGitRepo,
 } from "../capabilities/git.js";
+import {
+  classifyPr,
+  formatPrDigest,
+  formatPrQueue,
+  listOpenPrs,
+} from "../capabilities/pr-ingest.js";
 import { intakePr } from "../capabilities/pr-intake.js";
 import { reviewChanges } from "../capabilities/review.js";
 import {
@@ -25,6 +31,7 @@ import {
 } from "../capabilities/structure-doc.js";
 import { validateStructure } from "../capabilities/validate-structure.js";
 import { type LoadedConfig, defaultProviderId, loadConfig } from "../config.js";
+import { createMemoryStore } from "../memory/store.js";
 import { MockProvider } from "../providers/mock.js";
 import { ProviderRegistry } from "../providers/registry.js";
 import {
@@ -195,7 +202,15 @@ program
     // The model never decides structure: capabilities are exposed to pi as
     // deterministic tools and slash commands; the harness only narrates.
     const repo = resolve(cmdOpts.repo);
-    const factory = createAifluxExtension({ loaded, registry, repo, localAvailable });
+    const memory = await createMemoryStore(loaded);
+    const factory = createAifluxExtension({
+      loaded,
+      registry,
+      repo,
+      localAvailable,
+      memory,
+      memoryEnabled: loaded.config.memory?.enabled ?? false,
+    });
 
     const plan = planPiProviders(loaded.config);
     const bootModel =
@@ -272,6 +287,29 @@ pr.command("triage")
       process.stderr.write(meta("pr-intake", result));
     },
   );
+
+pr.command("list")
+  .description("list and heuristically classify open PRs (deterministic, no model)")
+  .option("--repo <dir>", "repository root", ".")
+  .option("--limit <n>", "max PRs", "30")
+  .option("--digest", "grouped daily-digest view")
+  .option("--json", "emit JSON")
+  .action(async (cmdOpts: { repo: string; limit: string; digest?: boolean; json?: boolean }) => {
+    const common = program.opts<CommonOpts>();
+    const { loaded } = await setup(common);
+    const prs = await listOpenPrs({
+      repoDir: cmdOpts.repo,
+      limit: Number(cmdOpts.limit) || 30,
+      config: loaded.config,
+    });
+    const classified = prs.map((p) => classifyPr(p, loaded.config.gates));
+    if (cmdOpts.json) {
+      process.stdout.write(`${JSON.stringify(classified, null, 2)}\n`);
+      return;
+    }
+    const text = cmdOpts.digest ? formatPrDigest(classified) : formatPrQueue(classified);
+    process.stdout.write(`${text}\n`);
+  });
 
 const arch = program.command("arch").description("deterministic architecture checks");
 arch

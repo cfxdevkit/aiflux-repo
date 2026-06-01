@@ -5,19 +5,37 @@ import type {
   ExtensionFactory,
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
+import { type Static, type TSchema, Type } from "typebox";
 import { checkArch } from "../capabilities/arch.js";
 import type { CommitResult } from "../capabilities/commit.js";
 import { draftCommit } from "../capabilities/commit.js";
 import type { GitStatus } from "../capabilities/git.js";
 import { gitNumstat, gitStatus, gitUnifiedDiff, isGitRepo } from "../capabilities/git.js";
+import {
+  classifyPr,
+  formatPrDigest,
+  formatPrQueue,
+  listOpenPrs,
+} from "../capabilities/pr-ingest.js";
+import type { PrIntakeResult } from "../capabilities/pr-intake.js";
+import { intakePr } from "../capabilities/pr-intake.js";
 import type { ReviewResult } from "../capabilities/review.js";
 import { reviewChanges } from "../capabilities/review.js";
 import { validateStructure } from "../capabilities/validate-structure.js";
 import type { LoadedConfig } from "../config.js";
 import type { ArchReport } from "../core/arch-check.js";
 import type { StructureReport } from "../core/structure-oracle.js";
+import type { MemoryRecord, MemoryStore } from "../memory/types.js";
+import { nullMemoryStore } from "../memory/types.js";
 import type { ProviderRegistry } from "../providers/registry.js";
+import type { ApplyChangeResult, NewChangeResult } from "../workflow/change.js";
+import {
+  applyChange,
+  archiveChange,
+  createChangePr,
+  dropChange,
+  newChange,
+} from "../workflow/change.js";
 import { planPiProviders } from "./pi-providers.js";
 
 /** Everything the extension needs to reach the deterministic aiflux capabilities. */
@@ -27,6 +45,10 @@ export interface AifluxExtensionDeps {
   /** Repository root the capabilities operate on. */
   repo: string;
   localAvailable: boolean;
+  /** Episodic memory store. Defaults to a no-op store when omitted. */
+  memory?: MemoryStore;
+  /** Register the recall/remember surfaces only when memory is enabled. */
+  memoryEnabled?: boolean;
 }
 
 const REPORT_CUSTOM_TYPE = "aiflux.report";
@@ -137,6 +159,38 @@ export function formatReview(result: ReviewResult): string {
   return result.review;
 }
 
+export function formatTriage(result: PrIntakeResult): string {
+  return `${result.classification}\n\n${result.plan}`;
+}
+
+export function formatNewChange(result: NewChangeResult): string {
+  const prefix = result.dryRun ? "[dry-run] " : "";
+  const lines = [
+    `${prefix}change '${result.name}' on branch ${result.branch}`,
+    result.worktreePath ? `worktree: ${result.worktreePath}` : "(no worktree)",
+  ];
+  if (result.files.length) lines.push(`files: ${result.files.join(", ")}`);
+  if (result.commands.length) {
+    lines.push(`commands:\n${result.commands.map((c) => `  ${c}`).join("\n")}`);
+  }
+  return lines.join("\n");
+}
+
+export function formatChangeStatus(result: ApplyChangeResult): string {
+  const lines = [
+    `Change ${result.name}: ${result.state} · ${result.complete}/${result.total} tasks done`,
+  ];
+  for (const t of result.tasks) lines.push(`  [${t.done ? "x" : " "}] ${t.text}`);
+  return lines.join("\n");
+}
+
+export function formatRecall(records: MemoryRecord[]): string {
+  if (records.length === 0) return "No relevant memories.";
+  return records
+    .map((r, i) => `${i + 1}. ${r.text}${r.score != null ? ` (score ${r.score.toFixed(2)})` : ""}`)
+    .join("\n");
+}
+
 // --- pi surfaces: tools (LLM-callable) + commands (direct) ------------------
 
 interface CapabilitySpec {
@@ -203,6 +257,262 @@ function toolFor(spec: CapabilitySpec, deps: AifluxExtensionDeps): ToolDefinitio
   };
 }
 
+// --- lifecycle surfaces: parameterized PR + OpenSpec change tools/commands --
+
+/**
+ * A lifecycle capability that takes typed parameters (unlike the zero-arg
+ * deterministic capabilities). Exposed as both an LLM-callable tool and a
+ * slash command. Safety defaults (dry-run, never merge protected) live in the
+ * underlying workflow functions — these surfaces only forward intent.
+ */
+interface LifecycleSpec<T extends TSchema> {
+  tool: string;
+  command: string;
+  label: string;
+  description: string;
+  parameters: T;
+  /** Map a raw slash-command argument string into tool parameters. */
+  fromArgs: (args: string) => Static<T>;
+  run: (params: Static<T>, deps: AifluxExtensionDeps) => Promise<string>;
+}
+
+function registerLifecycle<T extends TSchema>(
+  pi: ExtensionAPI,
+  deps: AifluxExtensionDeps,
+  spec: LifecycleSpec<T>,
+): void {
+  pi.registerTool({
+    name: spec.tool,
+    label: spec.label,
+    description: spec.description,
+    parameters: spec.parameters,
+    async execute(_toolCallId, params, _signal, _onUpdate, _ctx: ExtensionContext) {
+      const text = await spec.run(params, deps);
+      return { content: [{ type: "text", text }], details: {} };
+    },
+  });
+  pi.registerCommand(spec.command, {
+    description: spec.description,
+    handler: async (args, ctx) => {
+      let text: string;
+      try {
+        text = await spec.run(spec.fromArgs(args), deps);
+      } catch (err) {
+        text = `error: ${err instanceof Error ? err.message : String(err)}`;
+      }
+      pi.sendMessage({ customType: REPORT_CUSTOM_TYPE, content: text, display: true });
+      if (ctx.hasUI) ctx.ui.notify(`${spec.label} ✓`, "info");
+    },
+  });
+}
+
+function registerLifecycleCapabilities(pi: ExtensionAPI, deps: AifluxExtensionDeps): void {
+  registerLifecycle(pi, deps, {
+    tool: "aiflux_pr_triage",
+    command: "triage",
+    label: "Triage a pull request",
+    description:
+      "Classify an incoming pull request and draft a numbered plan to address it. " +
+      "Provide the PR title (and optionally the body). Read-only, no repository writes.",
+    parameters: Type.Object({
+      title: Type.String({ description: "PR title" }),
+      body: Type.Optional(Type.String({ description: "PR body / description" })),
+    }),
+    fromArgs: (args) => ({ title: args.trim() }),
+    run: async (params, d) =>
+      formatTriage(
+        await intakePr(
+          { title: params.title, body: params.body, localAvailable: d.localAvailable },
+          d.loaded.config,
+          d.registry,
+        ),
+      ),
+  });
+
+  registerLifecycle(pi, deps, {
+    tool: "aiflux_pr_queue",
+    command: "pr-queue",
+    label: "Triage the open PR queue",
+    description:
+      "List open pull requests via gh and classify each deterministically (source, category, " +
+      "risk, security-touch). No model involved. Pass digest=true for a grouped daily summary.",
+    parameters: Type.Object({
+      limit: Type.Optional(Type.Number({ description: "max PRs (default 30)" })),
+      digest: Type.Optional(Type.Boolean({ description: "grouped daily-digest view" })),
+    }),
+    fromArgs: (args) => ({ ...(args.trim() ? { limit: Number(args.trim()) || undefined } : {}) }),
+    run: async (params, d) => {
+      const prs = await listOpenPrs({
+        repoDir: d.repo,
+        limit: params.limit,
+        config: d.loaded.config,
+      });
+      const classified = prs.map((p) => classifyPr(p, d.loaded.config.gates));
+      return params.digest ? formatPrDigest(classified) : formatPrQueue(classified);
+    },
+  });
+
+  registerLifecycle(pi, deps, {
+    tool: "aiflux_change_new",
+    command: "change-new",
+    label: "Scaffold an OpenSpec change",
+    description:
+      "Scaffold a new OpenSpec change in an isolated git worktree + change/<name> branch. " +
+      "Never touches the main branch. Pass dryRun=true to preview without writing.",
+    parameters: Type.Object({
+      name: Type.String({ description: "kebab-case change id" }),
+      title: Type.Optional(Type.String({ description: "human-readable title" })),
+      summary: Type.Optional(Type.String({ description: "why this change exists" })),
+      dryRun: Type.Optional(Type.Boolean({ description: "plan only; write nothing" })),
+    }),
+    fromArgs: (args) => ({ name: args.trim() }),
+    run: async (params, d) =>
+      formatNewChange(
+        await newChange(
+          { repoDir: d.repo, name: params.name, title: params.title, summary: params.summary },
+          d.loaded.config,
+          { worktree: true, dryRun: params.dryRun ?? false, base: "main" },
+        ),
+      ),
+  });
+
+  registerLifecycle(pi, deps, {
+    tool: "aiflux_change_status",
+    command: "change-status",
+    label: "Report change task progress",
+    description:
+      "Report task progress for an OpenSpec change by reading its tasks.md " +
+      "(worktree-aware). Read-only. Returns completed/remaining tasks and state.",
+    parameters: Type.Object({ name: Type.String({ description: "change id" }) }),
+    fromArgs: (args) => ({ name: args.trim() }),
+    run: async (params, d) =>
+      formatChangeStatus(await applyChange({ repoDir: d.repo, name: params.name })),
+  });
+
+  registerLifecycle(pi, deps, {
+    tool: "aiflux_change_pr",
+    command: "change-pr",
+    label: "Open a PR from a change branch",
+    description:
+      "Open a pull request from the change/<name> branch via gh. Dry-run by default " +
+      "(prints the command). Pass execute=true to actually run gh. Never merges to protected branches.",
+    parameters: Type.Object({
+      name: Type.String({ description: "change id" }),
+      title: Type.Optional(Type.String({ description: "PR title" })),
+      summary: Type.Optional(Type.String({ description: "PR body" })),
+      base: Type.Optional(Type.String({ description: "target base branch (default main)" })),
+      execute: Type.Optional(Type.Boolean({ description: "actually run gh (default false)" })),
+    }),
+    fromArgs: (args) => ({ name: args.trim() }),
+    run: async (params, d) => {
+      const res = await createChangePr(
+        { repoDir: d.repo, name: params.name, title: params.title, summary: params.summary },
+        d.loaded.config,
+        { dryRun: !(params.execute ?? false), base: params.base ?? "main" },
+      );
+      return `${res.dryRun ? "[dry-run] " : ""}${res.command}`;
+    },
+  });
+
+  registerLifecycle(pi, deps, {
+    tool: "aiflux_change_archive",
+    command: "change-archive",
+    label: "Archive a completed change",
+    description:
+      "Move a completed change into openspec/changes/archive/<name>. " +
+      "Pass dryRun=true to preview.",
+    parameters: Type.Object({
+      name: Type.String({ description: "change id" }),
+      dryRun: Type.Optional(Type.Boolean({ description: "plan only" })),
+    }),
+    fromArgs: (args) => ({ name: args.trim() }),
+    run: async (params, d) => {
+      const res = await archiveChange(
+        { repoDir: d.repo, name: params.name },
+        { dryRun: params.dryRun ?? false },
+      );
+      return `${res.dryRun ? "[dry-run] " : ""}archive ${res.from} -> ${res.to}`;
+    },
+  });
+
+  registerLifecycle(pi, deps, {
+    tool: "aiflux_change_drop",
+    command: "change-drop",
+    label: "Discard a change worktree + branch",
+    description:
+      "Discard a change's isolated worktree and change/<name> branch. " +
+      "Never affects the main codebase. Pass force=true for a dirty worktree, dryRun=true to preview.",
+    parameters: Type.Object({
+      name: Type.String({ description: "change id" }),
+      force: Type.Optional(Type.Boolean({ description: "force-remove a dirty worktree" })),
+      dryRun: Type.Optional(Type.Boolean({ description: "plan only" })),
+    }),
+    fromArgs: (args) => ({ name: args.trim() }),
+    run: async (params, d) => {
+      const res = await dropChange(
+        { repoDir: d.repo, name: params.name },
+        { force: params.force ?? false, dryRun: params.dryRun ?? false },
+      );
+      return res.commands.map((c) => `${res.dryRun ? "[dry-run] " : ""}${c}`).join("\n");
+    },
+  });
+}
+
+function registerMemoryCapabilities(pi: ExtensionAPI, memory: MemoryStore): void {
+  pi.registerTool({
+    name: "aiflux_recall",
+    label: "Recall from memory",
+    description:
+      "Recall the most relevant prior notes/observations for a query from the agent's episodic memory.",
+    parameters: Type.Object({
+      query: Type.String({ description: "what to recall" }),
+      limit: Type.Optional(Type.Number({ description: "max records (default 5)" })),
+    }),
+    async execute(_toolCallId, params, _signal, _onUpdate, _ctx: ExtensionContext) {
+      const records = await memory.recall(params.query, { limit: params.limit });
+      return { content: [{ type: "text", text: formatRecall(records) }], details: {} };
+    },
+  });
+  pi.registerCommand("recall", {
+    description: "recall relevant notes from episodic memory",
+    handler: async (args, ctx) => {
+      let text: string;
+      try {
+        text = formatRecall(await memory.recall(args.trim()));
+      } catch (err) {
+        text = `error: ${err instanceof Error ? err.message : String(err)}`;
+      }
+      pi.sendMessage({ customType: REPORT_CUSTOM_TYPE, content: text, display: true });
+      if (ctx.hasUI) ctx.ui.notify("Recall ✓", "info");
+    },
+  });
+
+  pi.registerTool({
+    name: "aiflux_remember",
+    label: "Save to memory",
+    description: "Persist a note/observation to the agent's episodic memory for later recall.",
+    parameters: Type.Object({ text: Type.String({ description: "note to remember" }) }),
+    async execute(_toolCallId, params, _signal, _onUpdate, _ctx: ExtensionContext) {
+      await memory.remember(params.text);
+      return { content: [{ type: "text", text: "Remembered." }], details: {} };
+    },
+  });
+  pi.registerCommand("remember", {
+    description: "persist a note to episodic memory",
+    handler: async (args, ctx) => {
+      let text: string;
+      try {
+        await memory.remember(args.trim());
+        text = "Remembered.";
+      } catch (err) {
+        text = `error: ${err instanceof Error ? err.message : String(err)}`;
+      }
+      pi.sendMessage({ customType: REPORT_CUSTOM_TYPE, content: text, display: true });
+      if (ctx.hasUI) ctx.ui.notify("Remember ✓", "info");
+    },
+  });
+}
+
 async function surfaceReport(
   pi: ExtensionAPI,
   ctx: ExtensionCommandContext,
@@ -237,5 +547,9 @@ export function createAifluxExtension(deps: AifluxExtensionDeps): ExtensionFacto
         handler: (_args, ctx) => surfaceReport(pi, ctx, spec, deps),
       });
     }
+
+    registerLifecycleCapabilities(pi, deps);
+
+    if (deps.memoryEnabled) registerMemoryCapabilities(pi, deps.memory ?? nullMemoryStore);
   };
 }
