@@ -22,7 +22,7 @@ export interface PiProviderPlan {
   defaultProvider?: string;
 }
 
-const LOCAL_CONTEXT_WINDOW = 32_768;
+const LOCAL_CONTEXT_WINDOW = 131_072;
 const CLOUD_CONTEXT_WINDOW = 200_000;
 const DEFAULT_MAX_TOKENS = 4_096;
 
@@ -78,7 +78,8 @@ export function planPiProviders(config: AifluxConfig): PiProviderPlan {
       reasoning: false,
       input: ["text"],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      contextWindow: isAnthropic ? CLOUD_CONTEXT_WINDOW : LOCAL_CONTEXT_WINDOW,
+      contextWindow:
+        provider.contextWindow ?? (isAnthropic ? CLOUD_CONTEXT_WINDOW : LOCAL_CONTEXT_WINDOW),
       maxTokens: maxTokensFor(provider.minOutputTokens),
     };
 

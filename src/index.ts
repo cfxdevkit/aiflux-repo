@@ -20,7 +20,12 @@ export {
   parseNumstat,
 } from "./core/diff.js";
 export { matchAny, matchGlob } from "./core/glob.js";
-export { isProtectedBranch, isToolAllowed, touchesSecurityPath } from "./core/policy.js";
+export {
+  destructiveCommandReason,
+  isProtectedBranch,
+  isToolAllowed,
+  touchesSecurityPath,
+} from "./core/policy.js";
 export { type PackageFact, type RepoFacts, scanRepoFacts } from "./core/repo-facts.js";
 export {
   type ArchRule,
@@ -89,6 +94,7 @@ export {
   formatStatus,
   formatStructure,
   formatTriage,
+  resolveShortcut,
 } from "./agent/pi-extension.js";
 export { createMemoryStore } from "./memory/store.js";
 export {

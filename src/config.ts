@@ -17,6 +17,19 @@ export interface ProviderConfig {
    * room; it does not affect the compact, deterministic *input* context.
    */
   minOutputTokens?: number;
+  /**
+   * Context window (in tokens) advertised to the pi agent for this provider's
+   * models. Local servers (e.g. Lemonade) often support far larger windows than
+   * the conservative default; set this to the model's real maximum so pi can use
+   * the full context instead of compacting early.
+   */
+  contextWindow?: number;
+  /**
+   * Timeout (ms) for the provider health probe. `0` (or omitted) disables the
+   * timeout entirely so a local server that is still loading a model is not
+   * prematurely treated as unavailable.
+   */
+  healthTimeoutMs?: number;
   default?: boolean;
 }
 

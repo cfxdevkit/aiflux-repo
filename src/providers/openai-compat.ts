@@ -42,9 +42,12 @@ export class OpenAICompatProvider implements Provider {
 
   async health(): Promise<boolean> {
     try {
+      // A local server that is still loading a model can be slow to answer; only
+      // abort if an explicit, positive timeout is configured. `0`/undefined waits.
+      const timeoutMs = this.cfg.healthTimeoutMs ?? 0;
       const res = await fetch(this.url(this.cfg.discoveryPath ?? "/v1/models"), {
         headers: this.headers(),
-        signal: AbortSignal.timeout(2000),
+        ...(timeoutMs > 0 ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
       });
       return res.ok;
     } catch {

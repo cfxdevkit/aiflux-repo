@@ -90,6 +90,15 @@ export async function createMemoryStore(loaded: LoadedConfig): Promise<MemorySto
       const res = await memory.search(query, { topK: opts?.limit ?? 5, filters: { agentId } });
       return res.results.map((r) => ({ id: r.id, text: r.memory, score: r.score }));
     },
+    async warm() {
+      // Best-effort priming so the first real recall (and any Qdrant cold start)
+      // is paid at session start rather than mid-conversation.
+      try {
+        await memory.search("aiflux warmup", { topK: 1, filters: { agentId } });
+      } catch {
+        // Priming is advisory; recall paths handle their own failures.
+      }
+    },
   };
 }
 

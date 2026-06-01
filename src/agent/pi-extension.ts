@@ -24,6 +24,7 @@ import { reviewChanges } from "../capabilities/review.js";
 import { validateStructure } from "../capabilities/validate-structure.js";
 import type { LoadedConfig } from "../config.js";
 import type { ArchReport } from "../core/arch-check.js";
+import { destructiveCommandReason } from "../core/policy.js";
 import type { StructureReport } from "../core/structure-oracle.js";
 import type { MemoryRecord, MemoryStore } from "../memory/types.js";
 import { nullMemoryStore } from "../memory/types.js";
@@ -529,6 +530,97 @@ async function surfaceReport(
   if (ctx.hasUI) ctx.ui.notify(`${spec.label} ✓`, "info");
 }
 
+/** Single-key slash shortcuts → full slash command. Pure and token-free so the
+ * `input` hook can expand them before the agent ever sees the text. */
+const SHORTCUTS: Readonly<Record<string, string>> = {
+  "/s": "/status",
+  "/v": "/validate",
+  "/a": "/arch",
+  "/c": "/commit",
+  "/r": "/review",
+  "/t": "/triage",
+  "/q": "/pr-queue",
+};
+
+/** Expand an exact single-key shortcut to its full slash command, or return
+ * `null` when the input is not a recognised shortcut. */
+export function resolveShortcut(text: string): string | null {
+  return SHORTCUTS[text.trim()] ?? null;
+}
+
+const SHORTCUT_HELP = [
+  "aiflux shortcuts:",
+  "  /s → /status     /v → /validate   /a → /arch",
+  "  /c → /commit     /r → /review     /t → /triage",
+  "  /q → /pr-queue   /help → this list",
+].join("\n");
+
+/**
+ * Wire deterministic, philosophy-aligned event hooks. None of these consult the
+ * model: the permission gate and shortcut expansion are pure local logic, the
+ * progress hooks are UX-only, and the session hooks drive the mem0 lifecycle.
+ */
+function registerEventHooks(pi: ExtensionAPI, deps: AifluxExtensionDeps): void {
+  // 1. Permission gate — block irreversible bash commands. Zero tokens.
+  pi.on("tool_call", async (event, ctx) => {
+    if (event.toolName !== "bash") return;
+    const command = String(event.input.command ?? "");
+    const reason = destructiveCommandReason(command);
+    if (!reason) return;
+    if (ctx.hasUI) {
+      const ok = await ctx.ui.confirm(
+        "Destructive command",
+        `aiflux flagged this as ${reason}:\n\n${command}\n\nRun anyway?`,
+      );
+      if (ok) return;
+    }
+    return { block: true, reason: `aiflux blocked a destructive command: ${reason}` };
+  });
+
+  // 2. Input shortcuts + instant /help — pure local, no LLM round-trip.
+  pi.on("input", async (event, ctx) => {
+    if (event.source === "extension") return { action: "continue" };
+    const trimmed = event.text.trim();
+    if (trimmed === "/help" || trimmed === "/?") {
+      if (ctx.hasUI) ctx.ui.notify(SHORTCUT_HELP, "info");
+      return { action: "handled" };
+    }
+    const expanded = resolveShortcut(trimmed);
+    if (expanded) return { action: "transform", text: expanded };
+    return { action: "continue" };
+  });
+
+  // 3. Tool progress — UX only, zero token cost.
+  pi.on("tool_execution_start", (event, ctx) => {
+    if (ctx.hasUI) ctx.ui.setStatus("aiflux.tool", `⏳ ${event.toolName}`);
+  });
+  pi.on("tool_execution_end", (_event, ctx) => {
+    if (ctx.hasUI) ctx.ui.setStatus("aiflux.tool", undefined);
+  });
+
+  // 4. Memory lifecycle — warm recall at start, settle at shutdown, and persist
+  //    a session-scoped pointer so memory state is traceable in the transcript.
+  if (deps.memoryEnabled) {
+    const memory = deps.memory ?? nullMemoryStore;
+    pi.on("session_start", async (event) => {
+      await memory.warm?.();
+      pi.appendEntry("aiflux.memory", {
+        event: "session_start",
+        reason: event.reason,
+        at: new Date().toISOString(),
+      });
+    });
+    pi.on("session_shutdown", async (event) => {
+      await memory.flush?.();
+      pi.appendEntry("aiflux.memory", {
+        event: "session_shutdown",
+        reason: event.reason,
+        at: new Date().toISOString(),
+      });
+    });
+  }
+}
+
 /**
  * Build the aiflux pi extension: register native providers derived from the
  * aiflux config, expose every deterministic capability as both an LLM-callable
@@ -551,5 +643,7 @@ export function createAifluxExtension(deps: AifluxExtensionDeps): ExtensionFacto
     registerLifecycleCapabilities(pi, deps);
 
     if (deps.memoryEnabled) registerMemoryCapabilities(pi, deps.memory ?? nullMemoryStore);
+
+    registerEventHooks(pi, deps);
   };
 }

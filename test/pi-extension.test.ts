@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
-import { createAifluxExtension } from "../src/agent/pi-extension.js";
+import { createAifluxExtension, resolveShortcut } from "../src/agent/pi-extension.js";
 import { deriveOpenAiBaseUrl, planPiProviders } from "../src/agent/pi-providers.js";
 import type { AifluxConfig, LoadedConfig } from "../src/config.js";
 import { MockProvider } from "../src/providers/mock.js";
@@ -74,6 +74,29 @@ describe("planPiProviders", () => {
     expect(claude?.config.apiKey).toBe("$ANTHROPIC_API_KEY");
   });
 
+  it("advertises a large local context window by default", () => {
+    const plan = planPiProviders(config);
+    const lemonade = plan.providers.find((p) => p.name === "lemonade");
+    for (const model of lemonade?.config.models ?? []) {
+      expect(model.contextWindow).toBe(131_072);
+    }
+  });
+
+  it("honors a per-provider contextWindow override", () => {
+    const overridden = {
+      ...config,
+      providers: {
+        ...config.providers,
+        lemonade: { ...config.providers.lemonade, contextWindow: 262_144 },
+      },
+    };
+    const plan = planPiProviders(overridden);
+    const lemonade = plan.providers.find((p) => p.name === "lemonade");
+    for (const model of lemonade?.config.models ?? []) {
+      expect(model.contextWindow).toBe(262_144);
+    }
+  });
+
   it("boots from the local t1 tier", () => {
     const plan = planPiProviders(config);
     expect(plan.defaultProvider).toBe("lemonade");
@@ -85,15 +108,18 @@ interface Recorder {
   providers: string[];
   tools: ToolDefinition[];
   commands: string[];
+  events: string[];
 }
 
 function stubPi(): { pi: Parameters<ReturnType<typeof createAifluxExtension>>[0]; rec: Recorder } {
-  const rec: Recorder = { providers: [], tools: [], commands: [] };
+  const rec: Recorder = { providers: [], tools: [], commands: [], events: [] };
   // Only the methods the extension touches are needed for this test.
   const pi = {
     registerProvider: (name: string) => rec.providers.push(name),
     registerTool: (tool: ToolDefinition) => rec.tools.push(tool),
     registerCommand: (name: string) => rec.commands.push(name),
+    on: (event: string) => rec.events.push(event),
+    appendEntry: () => {},
   } as unknown as Parameters<ReturnType<typeof createAifluxExtension>>[0];
   return { pi, rec };
 }
@@ -147,6 +173,19 @@ describe("createAifluxExtension", () => {
     ]);
   });
 
+  it("registers deterministic event hooks (gate, shortcuts, progress)", async () => {
+    const factory = createAifluxExtension(await deps());
+    const { pi, rec } = stubPi();
+    await factory(pi);
+
+    expect(rec.events).toContain("tool_call");
+    expect(rec.events).toContain("input");
+    expect(rec.events).toContain("tool_execution_start");
+    expect(rec.events).toContain("tool_execution_end");
+    // Memory disabled by default → no session lifecycle hooks.
+    expect(rec.events).not.toContain("session_start");
+  });
+
   it("runs a capability tool deterministically (no model)", async () => {
     const factory = createAifluxExtension(await deps());
     const { pi, rec } = stubPi();
@@ -164,5 +203,19 @@ describe("createAifluxExtension", () => {
     );
     const text = result?.content.find((c) => c.type === "text");
     expect(text?.type === "text" && text.text).toContain("not a git repo");
+  });
+});
+
+describe("resolveShortcut", () => {
+  it("expands exact single-key shortcuts", () => {
+    expect(resolveShortcut("/s")).toBe("/status");
+    expect(resolveShortcut("  /q  ")).toBe("/pr-queue");
+    expect(resolveShortcut("/r")).toBe("/review");
+  });
+
+  it("ignores non-shortcut input", () => {
+    expect(resolveShortcut("/status")).toBeNull();
+    expect(resolveShortcut("hello")).toBeNull();
+    expect(resolveShortcut("/s now")).toBeNull();
   });
 });

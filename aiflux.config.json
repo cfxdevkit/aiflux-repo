@@ -11,6 +11,8 @@
       "discoveryPath": "/api/v1/models",
       "chatPath": "/api/v1/chat/completions",
       "minOutputTokens": 4096,
+      "contextWindow": 131072,
+      "healthTimeoutMs": 0,
       "default": true
     },
     "claude": {
